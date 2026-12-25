@@ -1,0 +1,6 @@
+{
+  "name": "زينة لايف",
+  "description": "منصة غرف صوتية تفاعلية، حفلات مباشرة، هدايا ثلاثية الأبعاد، وألعاب نيون",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

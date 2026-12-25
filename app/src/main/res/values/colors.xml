@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="zeina_night_bg">#FF080514</color>
+    <color name="zeina_gold">#FFFFD166</color>
+    <color name="zeina_neon_cyan">#FF00F0FF</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
