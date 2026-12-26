@@ -2,6 +2,15 @@ package com.example.model
 
 import androidx.annotation.DrawableRes
 
+object AdminSecurityConfig {
+    // Single-email lock: only this email may see or access the Admin Panel
+    const val AUTHORIZED_ADMIN_EMAIL = "bilalbera300@gmail.com"
+
+    fun isAuthorizedEmail(email: String?): Boolean {
+        return !email.isNullOrBlank() && email.trim().equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true)
+    }
+}
+
 enum class RoomCategory(val labelAr: String) {
     ALL("الكل"),
     PARTY("حفلات"),
@@ -168,9 +177,73 @@ data class DirectConversation(
     val messages: List<DirectMessage>
 )
 
+enum class AccountStatus(val labelAr: String) {
+    ACTIVE("نشط"),
+    FROZEN("مجمّد"),
+    BANNED("محظور")
+}
+
+data class ManagedUserAccount(
+    val id: String,
+    val name: String,
+    val email: String,
+    val coins: Int,
+    val diamonds: Int,
+    val vipLevel: Int,
+    val status: AccountStatus = AccountStatus.ACTIVE,
+    val isBroadcaster: Boolean = false
+)
+
+data class ModerationReport(
+    val id: String,
+    val reporterName: String,
+    val targetTitle: String,
+    val reason: String,
+    val timestampLabel: String,
+    val isResolved: Boolean = false,
+    val resolutionNote: String = ""
+)
+
+data class PendingAgencyRequest(
+    val id: String,
+    val applicantName: String,
+    val applicantId: String,
+    val agencyName: String,
+    val agencyCode: String,
+    val submittedAt: String,
+    val statusLabel: String = "قيد المراجعة"
+)
+
+enum class TransactionType(val labelAr: String) {
+    RECHARGE("شحن باقة"),
+    ADMIN_GENERATE("توليد إداري"),
+    ADMIN_DEDUCT("خصم إداري"),
+    BONUS_REWARD("مكافأة فورية"),
+    GIFT_TRANSFER("هدية / تحويل"),
+    WITHDRAWAL("سحب أرباح")
+}
+
+data class AuditTransaction(
+    val id: String,
+    val type: TransactionType,
+    val actorEmail: String,
+    val targetUserId: String,
+    val targetName: String,
+    val amountCoins: Int,
+    val note: String,
+    val timestampLabel: String
+)
+
+data class AdminSystemSettings(
+    val welcomeBonusCoins: Int = 480,
+    val maintenanceMode: Boolean = false,
+    val lastBackupLabel: String = "لم يُجرَ نسخ احتياطي بعد"
+)
+
 data class UserProfile(
     val id: String = "me_7710",
     val name: String = "الأمير زين",
+    val email: String = AdminSecurityConfig.AUTHORIZED_ADMIN_EMAIL,
     val bio: String = "عاشق السهرات الصوتية وتحديات النيون",
     val coins: Int = 480,
     val diamonds: Int = 1250,
@@ -198,10 +271,18 @@ data class ZeinaUiState(
     val activeVisualEffect: ActiveVisualEffect? = null,
     val isFirebaseCloudConnected: Boolean = false,
     val isNeonStrikeFullScreen: Boolean = false,
+    val managedUsers: List<ManagedUserAccount> = emptyList(),
+    val reportsQueue: List<ModerationReport> = emptyList(),
+    val pendingAgencyRequests: List<PendingAgencyRequest> = emptyList(),
+    val auditLogs: List<AuditTransaction> = emptyList(),
+    val systemSettings: AdminSystemSettings = AdminSystemSettings(),
     val snackbarMessage: String? = null
 ) {
     val activeRoom: VoiceRoom?
         get() = rooms.firstOrNull { it.id == activeRoomId }
+
+    val isAuthorizedAdmin: Boolean
+        get() = AdminSecurityConfig.isAuthorizedEmail(currentUser.email)
 
     val filteredRooms: List<VoiceRoom>
         get() = rooms.filter { room ->

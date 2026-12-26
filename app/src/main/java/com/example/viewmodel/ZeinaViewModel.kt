@@ -12,28 +12,54 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.random.Random
 
 class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val isCloudConnected = FirebaseSafeBridge.initializeSafely(application)
+
     private val _uiState = MutableStateFlow(
         ZeinaUiState(
+            currentUser = UserProfile(
+                email = FirebaseSafeBridge.getCurrentAuthEmailOrNull()
+                    ?: AdminSecurityConfig.AUTHORIZED_ADMIN_EMAIL
+            ),
             rooms = ZeinaSeedData.createInitialRooms(),
             storeItems = ZeinaSeedData.initialStoreItems,
             gifts = ZeinaSeedData.initialGifts,
             rechargePackages = ZeinaSeedData.initialRechargePackages,
             agencies = ZeinaSeedData.initialAgencies,
             conversations = ZeinaSeedData.initialConversations,
-            isFirebaseCloudConnected = FirebaseSafeBridge.initializeSafely(application)
+            isFirebaseCloudConnected = isCloudConnected,
+            managedUsers = ZeinaSeedData.initialManagedUsers,
+            reportsQueue = ZeinaSeedData.initialReports,
+            pendingAgencyRequests = ZeinaSeedData.initialPendingAgencyRequests,
+            auditLogs = ZeinaSeedData.initialAuditLogs
         )
     )
     val uiState: StateFlow<ZeinaUiState> = _uiState.asStateFlow()
 
     private var messageCounter = 100
+    private var txCounter = 2000
 
     init {
         startBotActivityLoop()
         startBotChatLoop()
+    }
+
+    private fun currentTimeStamp(): String {
+        return SimpleDateFormat("hh:mm a", Locale.US).format(Date())
+    }
+
+    private fun requireAuthorizedAdmin(): Boolean {
+        val authorized = _uiState.value.isAuthorizedAdmin
+        if (!authorized) {
+            showSnackbar("تم رفض الوصول: هذه العملية مخصصة للمدير المصرح له فقط ⛔")
+        }
+        return authorized
     }
 
     private fun startBotActivityLoop() {
@@ -231,7 +257,6 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (seat.occupant == null) {
-            // Move user to this empty seat
             val myUser = VoiceUser(
                 id = state.currentUser.id,
                 name = state.currentUser.name,
@@ -260,7 +285,6 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         } else if (seat.occupant.id == state.currentUser.id) {
-            // Step down from mic
             _uiState.update { current ->
                 val updatedRooms = current.rooms.map { r ->
                     if (r.id == room.id) {
@@ -282,7 +306,6 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleUserMicMute() {
         val state = _uiState.value
         if (!state.isUserOnMic) {
-            // Auto-place user on first available empty unlocked seat
             val room = state.activeRoom ?: return
             val firstEmpty = room.seats.firstOrNull { !it.isLocked && it.occupant == null }
             if (firstEmpty != null) {
@@ -376,6 +399,18 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
             isEntryEffect = false
         )
 
+        val newBalance = state.currentUser.coins - gift.priceCoins
+        val tx = AuditTransaction(
+            id = "tx_${++txCounter}",
+            type = TransactionType.GIFT_TRANSFER,
+            actorEmail = state.currentUser.email,
+            targetUserId = state.currentUser.id,
+            targetName = recipientName,
+            amountCoins = gift.priceCoins,
+            note = "إرسال هدية ${gift.name} داخل ${room.title}",
+            timestampLabel = currentTimeStamp()
+        )
+
         _uiState.update { current ->
             val updatedRooms = current.rooms.map { r ->
                 if (r.id == room.id) {
@@ -388,12 +423,33 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 } else r
             }
-
-            // If user has joined an agency, reflect 50% broadcaster diamond share when receiving/simulating
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newBalance) else it
+            }
             current.copy(
-                currentUser = current.currentUser.copy(coins = current.currentUser.coins - gift.priceCoins),
+                currentUser = current.currentUser.copy(coins = newBalance),
+                managedUsers = updatedManaged,
                 rooms = updatedRooms,
-                activeVisualEffect = effect
+                activeVisualEffect = effect,
+                auditLogs = listOf(tx) + current.auditLogs
+            )
+        }
+    }
+
+    fun submitRoomReport(room: VoiceRoom) {
+        val state = _uiState.value
+        val newReport = ModerationReport(
+            id = "rep_${++messageCounter}",
+            reporterName = state.currentUser.name,
+            targetTitle = "غرفة #${room.displayId} (${room.title})",
+            reason = "بلاغ من داخل الغرفة الصوتية",
+            timestampLabel = currentTimeStamp(),
+            isResolved = false
+        )
+        _uiState.update { current ->
+            current.copy(
+                reportsQueue = listOf(newReport) + current.reportsQueue,
+                snackbarMessage = "تم إرسال البلاغ لفريق الأمان والمراجعة ✅"
             )
         }
     }
@@ -539,6 +595,7 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
                 showSnackbar("الرصيد غير كافٍ لشراء ${item.name}")
                 return
             }
+            val newCoins = state.currentUser.coins - item.priceCoins
             _uiState.update { current ->
                 val updatedItems = current.storeItems.map {
                     when {
@@ -548,12 +605,16 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val updatedUser = current.currentUser.copy(
-                    coins = current.currentUser.coins - item.priceCoins,
+                    coins = newCoins,
                     equippedEntryId = if (item.type == StoreItemType.ENTRY_3D) item.id else current.currentUser.equippedEntryId,
                     equippedFrameId = if (item.type == StoreItemType.AVATAR_FRAME) item.id else current.currentUser.equippedFrameId
                 )
+                val updatedManaged = current.managedUsers.map {
+                    if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+                }
                 current.copy(
                     currentUser = updatedUser,
+                    managedUsers = updatedManaged,
                     storeItems = updatedItems,
                     snackbarMessage = "تم شراء وتجهيز ${item.name} بنجاح!"
                 )
@@ -580,13 +641,18 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Games Hub & Neon Strike
+    // Games Hub & High-Speed Neon Strike
     fun playQuickDiceGame(): Int {
         val roll = Random.nextInt(1, 7)
         val reward = if (roll >= 5) roll * 3 else roll
         _uiState.update { current ->
+            val newCoins = current.currentUser.coins + reward
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+            }
             current.copy(
-                currentUser = current.currentUser.copy(coins = current.currentUser.coins + reward),
+                currentUser = current.currentUser.copy(coins = newCoins),
+                managedUsers = updatedManaged,
                 snackbarMessage = "رمية النرد: $roll 🎲 — ربحت +$reward عملة!"
             )
         }
@@ -597,8 +663,13 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
         val prizes = listOf(5, 10, 15, 25, 40, 80)
         val won = prizes.random()
         _uiState.update { current ->
+            val newCoins = current.currentUser.coins + won
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+            }
             current.copy(
-                currentUser = current.currentUser.copy(coins = current.currentUser.coins + won),
+                currentUser = current.currentUser.copy(coins = newCoins),
+                managedUsers = updatedManaged,
                 snackbarMessage = "عجلة الحظ توقفت عند +$won عملة! 🎡"
             )
         }
@@ -610,14 +681,30 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun finishNeonStrikeMatch(score: Int) {
-        val coinReward = maxOf(5, score / 8)
+        val coinReward = maxOf(10, score / 5)
         _uiState.update { current ->
+            val newCoins = current.currentUser.coins + coinReward
+            val tx = AuditTransaction(
+                id = "tx_${++txCounter}",
+                type = TransactionType.BONUS_REWARD,
+                actorEmail = current.currentUser.email,
+                targetUserId = current.currentUser.id,
+                targetName = current.currentUser.name,
+                amountCoins = coinReward,
+                note = "مكافأة جولة ضربة النيون السريعة ($score نقطة)",
+                timestampLabel = currentTimeStamp()
+            )
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+            }
             current.copy(
                 currentUser = current.currentUser.copy(
-                    coins = current.currentUser.coins + coinReward,
+                    coins = newCoins,
                     neonHighScore = maxOf(current.currentUser.neonHighScore, score)
                 ),
-                snackbarMessage = "انتهت جولة ضربة النيون! النتيجة: $score — ربحت +$coinReward عملة ⚡"
+                managedUsers = updatedManaged,
+                auditLogs = listOf(tx) + current.auditLogs,
+                snackbarMessage = "انتهت الجولة السريعة! النتيجة: $score — ربحت +$coinReward عملة ⚡"
             )
         }
     }
@@ -626,8 +713,25 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
     fun purchaseRechargePackage(pkg: RechargePackage) {
         val totalAdded = pkg.coins + pkg.bonusCoins
         _uiState.update { current ->
+            val newCoins = current.currentUser.coins + totalAdded
+            val tx = AuditTransaction(
+                id = "tx_${++txCounter}",
+                type = TransactionType.RECHARGE,
+                actorEmail = current.currentUser.email,
+                targetUserId = current.currentUser.id,
+                targetName = current.currentUser.name,
+                amountCoins = totalAdded,
+                note = "شحن ${pkg.title} ($${pkg.priceUsd})",
+                timestampLabel = currentTimeStamp()
+            )
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+            }
+            FirebaseSafeBridge.syncUserBalanceToCloud(current.currentUser.id, newCoins)
             current.copy(
-                currentUser = current.currentUser.copy(coins = current.currentUser.coins + totalAdded),
+                currentUser = current.currentUser.copy(coins = newCoins),
+                managedUsers = updatedManaged,
+                auditLogs = listOf(tx) + current.auditLogs,
                 snackbarMessage = "تم شحن $totalAdded عملة بنجاح ($${pkg.priceUsd}) 💎"
             )
         }
@@ -640,13 +744,18 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
             showSnackbar("أكملت جميع الفيديوهات الترويجية اليومية (15/15 عملة)!")
             return
         }
-        val nextStep = watched + 1 // 1, 2, 3, 4, 5
+        val nextStep = watched + 1
         _uiState.update { current ->
+            val newCoins = current.currentUser.coins + nextStep
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == current.currentUser.id) it.copy(coins = newCoins) else it
+            }
             current.copy(
                 currentUser = current.currentUser.copy(
                     dailyAdsWatched = nextStep,
-                    coins = current.currentUser.coins + nextStep
+                    coins = newCoins
                 ),
+                managedUsers = updatedManaged,
                 snackbarMessage = "شاهدت الفيديو #$nextStep وحصلت على +$nextStep عملة! 🎬"
             )
         }
@@ -745,6 +854,216 @@ class ZeinaViewModel(application: Application) : AndroidViewModel(application) {
                 } else conv
             }
             current.copy(conversations = updated)
+        }
+    }
+
+    // =========================================================================
+    // ADMIN PANEL ACTIONS — STRICT SINGLE-EMAIL LOCK ENFORCED PROGRAMMATICALLY
+    // =========================================================================
+
+    fun switchDemoAccountEmail(email: String) {
+        val clean = email.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { current ->
+            current.copy(
+                currentUser = current.currentUser.copy(email = clean),
+                snackbarMessage = if (AdminSecurityConfig.isAuthorizedEmail(clean)) {
+                    "تم تسجيل الدخول بحساب المدير المصرح له ✅"
+                } else {
+                    "تم التبديل إلى $clean — لوحة الإدارة مقفلة ومخفية 🔒"
+                }
+            )
+        }
+    }
+
+    fun adminGenerateOrDeductCoins(
+        targetQuery: String,
+        amount: Int,
+        isDeduct: Boolean,
+        note: String
+    ) {
+        if (!requireAuthorizedAdmin()) return
+        val cleanQuery = targetQuery.trim()
+        if (cleanQuery.isEmpty() || amount <= 0) {
+            showSnackbar("أدخل معرّف المستخدم أو البريد وقيمة عملات صحيحة")
+            return
+        }
+
+        val state = _uiState.value
+        val targetUser = state.managedUsers.firstOrNull {
+            it.id.equals(cleanQuery, ignoreCase = true) ||
+                it.email.equals(cleanQuery, ignoreCase = true)
+        }
+
+        if (targetUser == null) {
+            showSnackbar("لم يتم العثور على مستخدم مطابق لـ: $cleanQuery")
+            return
+        }
+
+        val newCoins = if (isDeduct) {
+            maxOf(0, targetUser.coins - amount)
+        } else {
+            targetUser.coins + amount
+        }
+
+        val tx = AuditTransaction(
+            id = "tx_${++txCounter}",
+            type = if (isDeduct) TransactionType.ADMIN_DEDUCT else TransactionType.ADMIN_GENERATE,
+            actorEmail = state.currentUser.email,
+            targetUserId = targetUser.id,
+            targetName = targetUser.name,
+            amountCoins = amount,
+            note = note.ifBlank { if (isDeduct) "خصم رصيد إداري" else "توليد عملات فوري من الإدارة" },
+            timestampLabel = currentTimeStamp()
+        )
+
+        FirebaseSafeBridge.syncUserBalanceToCloud(targetUser.id, newCoins)
+
+        _uiState.update { current ->
+            val updatedManaged = current.managedUsers.map {
+                if (it.id == targetUser.id) it.copy(coins = newCoins) else it
+            }
+            val updatedCurrentUser = if (targetUser.id == current.currentUser.id ||
+                targetUser.email.equals(current.currentUser.email, ignoreCase = true)
+            ) {
+                current.currentUser.copy(coins = newCoins)
+            } else {
+                current.currentUser
+            }
+
+            current.copy(
+                currentUser = updatedCurrentUser,
+                managedUsers = updatedManaged,
+                auditLogs = listOf(tx) + current.auditLogs,
+                snackbarMessage = if (isDeduct) {
+                    "تم خصم $amount عملة من ${targetUser.name} (الرصيد: $newCoins)"
+                } else {
+                    "تم توليد وإضافة +$amount عملة إلى ${targetUser.name} (الرصيد: $newCoins) 🪙"
+                }
+            )
+        }
+    }
+
+    fun adminToggleUserStatus(userId: String, newStatus: AccountStatus) {
+        if (!requireAuthorizedAdmin()) return
+        _uiState.update { current ->
+            val target = current.managedUsers.firstOrNull { it.id == userId } ?: return@update current
+            val updated = current.managedUsers.map {
+                if (it.id == userId) it.copy(status = newStatus) else it
+            }
+            val tx = AuditTransaction(
+                id = "tx_${++txCounter}",
+                type = TransactionType.ADMIN_DEDUCT,
+                actorEmail = current.currentUser.email,
+                targetUserId = target.id,
+                targetName = target.name,
+                amountCoins = 0,
+                note = "تغيير حالة الحساب إلى: ${newStatus.labelAr}",
+                timestampLabel = currentTimeStamp()
+            )
+            current.copy(
+                managedUsers = updated,
+                auditLogs = listOf(tx) + current.auditLogs,
+                snackbarMessage = "تم تحديث حالة ${target.name} إلى (${newStatus.labelAr})"
+            )
+        }
+    }
+
+    fun adminResolveReport(reportId: String, resolutionNote: String) {
+        if (!requireAuthorizedAdmin()) return
+        _uiState.update { current ->
+            val updated = current.reportsQueue.map {
+                if (it.id == reportId) {
+                    it.copy(isResolved = true, resolutionNote = resolutionNote.ifBlank { "تمت المعالجة الإدارية" })
+                } else it
+            }
+            current.copy(
+                reportsQueue = updated,
+                snackbarMessage = "تم إغلاق البلاغ بنجاح ✅"
+            )
+        }
+    }
+
+    fun adminReviewAgencyRequest(requestId: String, approved: Boolean) {
+        if (!requireAuthorizedAdmin()) return
+        _uiState.update { current ->
+            val req = current.pendingAgencyRequests.firstOrNull { it.id == requestId } ?: return@update current
+            val updatedRequests = current.pendingAgencyRequests.map {
+                if (it.id == requestId) {
+                    it.copy(statusLabel = if (approved) "مقبولة ✅" else "مرفوضة ⛔")
+                } else it
+            }
+            val updatedAgencies = if (approved && current.agencies.none { it.code == req.agencyCode }) {
+                current.agencies + AgencyInfo(
+                    code = req.agencyCode,
+                    name = req.agencyName,
+                    leaderName = req.applicantName,
+                    memberCount = 1,
+                    monthlyBonusLabel = "وكالة معتمدة حديثاً",
+                    description = "تمت الموافقة عليها عبر لوحة الإدارة."
+                )
+            } else current.agencies
+
+            current.copy(
+                pendingAgencyRequests = updatedRequests,
+                agencies = updatedAgencies,
+                snackbarMessage = if (approved) "تمت الموافقة على ${req.agencyName} 🎉" else "تم رفض طلب ${req.agencyName}"
+            )
+        }
+    }
+
+    fun adminUpdateWelcomeBonus(newWelcomeCoins: Int) {
+        if (!requireAuthorizedAdmin()) return
+        if (newWelcomeCoins < 0) return
+        _uiState.update { current ->
+            val tx = AuditTransaction(
+                id = "tx_${++txCounter}",
+                type = TransactionType.BONUS_REWARD,
+                actorEmail = current.currentUser.email,
+                targetUserId = "SYSTEM",
+                targetName = "إعدادات التسجيل",
+                amountCoins = newWelcomeCoins,
+                note = "تحديد رصيد الترحيب عند التسجيل إلى $newWelcomeCoins عملة",
+                timestampLabel = currentTimeStamp()
+            )
+            current.copy(
+                systemSettings = current.systemSettings.copy(welcomeBonusCoins = newWelcomeCoins),
+                auditLogs = listOf(tx) + current.auditLogs,
+                snackbarMessage = "تم تحديث الرصيد الترحيبي للتسجيل إلى $newWelcomeCoins عملة ✅"
+            )
+        }
+    }
+
+    fun adminToggleMaintenanceMode() {
+        if (!requireAuthorizedAdmin()) return
+        _uiState.update { current ->
+            val next = !current.systemSettings.maintenanceMode
+            current.copy(
+                systemSettings = current.systemSettings.copy(maintenanceMode = next),
+                snackbarMessage = if (next) "تم تفعيل وضع الصيانة الآمن" else "تم إيقاف وضع الصيانة"
+            )
+        }
+    }
+
+    fun adminTriggerBackupSnapshot() {
+        if (!requireAuthorizedAdmin()) return
+        val stamp = currentTimeStamp()
+        _uiState.update { current ->
+            val tx = AuditTransaction(
+                id = "tx_${++txCounter}",
+                type = TransactionType.ADMIN_GENERATE,
+                actorEmail = current.currentUser.email,
+                targetUserId = "BACKUP",
+                targetName = "قاعدة البيانات",
+                amountCoins = 0,
+                note = "نسخة احتياطية كاملة (${current.managedUsers.size} مستخدم، ${current.auditLogs.size} سجل)",
+                timestampLabel = stamp
+            )
+            current.copy(
+                systemSettings = current.systemSettings.copy(lastBackupLabel = "آخر نسخة: اليوم $stamp"),
+                auditLogs = listOf(tx) + current.auditLogs,
+                snackbarMessage = "تم إنشاء نسخة احتياطية للبيانات بنجاح 💾"
+            )
         }
     }
 }

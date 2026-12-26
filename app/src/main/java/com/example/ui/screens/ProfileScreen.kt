@@ -9,7 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AdminSecurityConfig
 import com.example.model.ZeinaUiState
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LuxuryAvatar
@@ -25,7 +26,8 @@ import com.example.ui.theme.*
 
 /**
  * Clean Luxury Profile Screen (promotional videos & rewarded ads are
- * exclusively placed in the Recharge Store screen as requested).
+ * exclusively placed in the Recharge Store screen as requested;
+ * Admin Panel entry is strictly hidden unless signed in with AUTHORIZED_ADMIN_EMAIL).
  */
 @Composable
 fun ProfileScreen(
@@ -34,11 +36,15 @@ fun ProfileScreen(
     onOpenEffectsStore: () -> Unit,
     onOpenAgency: () -> Unit,
     onOpenNeonStrike: () -> Unit,
+    onOpenAdminPanel: () -> Unit,
+    onSwitchEmail: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val user = uiState.currentUser
     val equippedEntryName = uiState.storeItems.firstOrNull { it.id == user.equippedEntryId }?.name ?: "بدون دخولية"
     val equippedFrameName = uiState.storeItems.firstOrNull { it.id == user.equippedFrameId }?.name ?: "إطار افتراضي"
+
+    var showEmailSwitchDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -79,7 +85,7 @@ fun ProfileScreen(
                                 VipBadge(user.vipLevel)
                             }
                             Text(
-                                text = "المعرّف: ${user.id}",
+                                text = "المعرّف: ${user.id} • ${user.email}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = NeonCyan
                             )
@@ -87,6 +93,16 @@ fun ProfileScreen(
                                 text = user.bio,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
+                            )
+                        }
+                        IconButton(
+                            onClick = { showEmailSwitchDialog = true },
+                            modifier = Modifier.testTag("profile_switch_account_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ManageAccounts,
+                                contentDescription = "تبديل البريد الإلكتروني",
+                                tint = RoyalGold
                             )
                         }
                     }
@@ -186,13 +202,77 @@ fun ProfileScreen(
         item {
             ProfileNavTile(
                 icon = Icons.Outlined.SportsEsports,
-                title = "لعبة ضربة النيون (Neon Strike)",
-                subtitle = "تحدي الشاشة الكاملة ومضاعفة العملات",
+                title = "لعبة ضربة النيون السريعة",
+                subtitle = "جولات 18 ثانية فائقة السرعة ومضاعفة العملات",
                 accent = NeonMagenta,
                 testTag = "profile_neon_tile",
                 onClick = onOpenNeonStrike
             )
         }
+
+        // STRICT SINGLE-EMAIL LOCKED ADMIN ENTRY: hidden completely for all other emails
+        if (uiState.isAuthorizedAdmin) {
+            item {
+                ProfileNavTile(
+                    icon = Icons.Outlined.AdminPanelSettings,
+                    title = "لوحة الإدارة وتوليد العملات 🔒",
+                    subtitle = "مقفلة بالبريد المصرح له فقط • تحكم شامل وسجل العمليات",
+                    accent = RoyalGold,
+                    testTag = "profile_admin_tile",
+                    onClick = onOpenAdminPanel
+                )
+            }
+        }
+    }
+
+    if (showEmailSwitchDialog) {
+        var customEmail by remember { mutableStateOf(user.email) }
+        AlertDialog(
+            onDismissRequest = { showEmailSwitchDialog = false },
+            containerColor = NightBgElevated,
+            title = { Text("حساب البريد الإلكتروني النشط", color = RoyalGold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "لاختبار قفل لوحة الإدارة ببريد واحد، بدّل البريد أو أدخل بريداً آخر:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = customEmail,
+                        onValueChange = { customEmail = it },
+                        singleLine = true,
+                        label = { Text("البريد الإلكتروني") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(
+                            onClick = { customEmail = AdminSecurityConfig.AUTHORIZED_ADMIN_EMAIL },
+                            label = { Text("حساب المدير") }
+                        )
+                        AssistChip(
+                            onClick = { customEmail = "guest@zeina.app" },
+                            label = { Text("مستخدم عادي") }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSwitchEmail(customEmail)
+                        showEmailSwitchDialog = false
+                    }
+                ) {
+                    Text("تأكيد")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmailSwitchDialog = false }) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 

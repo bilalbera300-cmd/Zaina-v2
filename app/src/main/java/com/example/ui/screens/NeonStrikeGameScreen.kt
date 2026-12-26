@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VolumeOff
@@ -22,17 +24,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.audio.NeonSynthAudioEngine
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.*
-import kotlinx.coroutines.delay
 import kotlin.math.hypot
 import kotlin.random.Random
 
@@ -40,6 +40,8 @@ private data class NeonOrb(
     val id: Int,
     val xFraction: Float,
     val yFraction: Float,
+    val vxFraction: Float,
+    val vyFraction: Float,
     val radiusDp: Float,
     val color: Color,
     val points: Int,
@@ -67,10 +69,13 @@ fun NeonStrikeGameScreen(
     val scope = rememberCoroutineScope()
     val audioEngine = remember { NeonSynthAudioEngine() }
 
+    // High-speed 18-second intense arcade round
+    val roundDurationSec = 18f
+
     var isMuted by remember { mutableStateOf(false) }
     var isRunning by remember { mutableStateOf(true) }
     var isGameOver by remember { mutableStateOf(false) }
-    var timeRemaining by remember { mutableFloatStateOf(30f) }
+    var timeRemaining by remember { mutableFloatStateOf(roundDurationSec) }
     var score by remember { mutableIntStateOf(0) }
     var combo by remember { mutableIntStateOf(0) }
     var canvasWidth by remember { mutableFloatStateOf(1f) }
@@ -79,7 +84,7 @@ fun NeonStrikeGameScreen(
     val orbs = remember { mutableStateListOf<NeonOrb>() }
     val ripples = remember { mutableStateListOf<HitRipple>() }
     var orbIdCounter by remember { mutableIntStateOf(0) }
-    var spawnAccumulator by remember { mutableFloatStateOf(0.8f) }
+    var spawnAccumulator by remember { mutableFloatStateOf(0.30f) }
 
     LaunchedEffect(Unit) {
         audioEngine.startAmbientLoop(scope)
@@ -100,13 +105,13 @@ fun NeonStrikeGameScreen(
         ripples.clear()
         score = 0
         combo = 0
-        timeRemaining = 30f
-        spawnAccumulator = 0.8f
+        timeRemaining = roundDurationSec
+        spawnAccumulator = 0.30f
         isGameOver = false
         isRunning = true
     }
 
-    // 60fps Delta-time game loop using withFrameNanos for ultra-responsive animation
+    // 60fps Delta-time game loop: 50% faster spawn (0.28s), fast moving orbs, rapid 18s round
     LaunchedEffect(isRunning, isGameOver) {
         if (!isRunning || isGameOver) return@LaunchedEffect
         var lastNanos = withFrameNanos { it }
@@ -123,22 +128,28 @@ fun NeonStrikeGameScreen(
                 break
             }
 
-            // Spawn neon targets
+            // Escalating spawn interval: 50%+ faster than original (0.28s -> 0.21s in final rush)
+            val spawnInterval = if (timeRemaining <= 6f) 0.21f else 0.28f
             spawnAccumulator += dt
-            if (spawnAccumulator >= 0.62f && orbs.size < 6) {
+            if (spawnAccumulator >= spawnInterval && orbs.size < 9) {
                 spawnAccumulator = 0f
                 val roll = Random.nextFloat()
                 val (color, pts, radius) = when {
-                    roll > 0.82f -> Triple(RoyalGold, 30, 32f)
-                    roll > 0.45f -> Triple(NeonMagenta, 20, 38f)
-                    else -> Triple(NeonCyan, 10, 44f)
+                    roll > 0.80f -> Triple(RoyalGold, 60, 30f)
+                    roll > 0.42f -> Triple(NeonMagenta, 35, 36f)
+                    else -> Triple(NeonCyan, 20, 42f)
                 }
-                val life = Random.nextFloat() * 0.9f + 1.4f
+                val speedScale = if (timeRemaining <= 6f) 0.46f else 0.34f
+                val vx = (Random.nextFloat() * 2f - 1f) * speedScale
+                val vy = (Random.nextFloat() * 2f - 1f) * speedScale
+                val life = Random.nextFloat() * 0.55f + 0.95f
                 orbs.add(
                     NeonOrb(
                         id = ++orbIdCounter,
                         xFraction = Random.nextFloat() * 0.74f + 0.13f,
                         yFraction = Random.nextFloat() * 0.68f + 0.16f,
+                        vxFraction = if (kotlin.math.abs(vx) < 0.12f) 0.22f else vx,
+                        vyFraction = if (kotlin.math.abs(vy) < 0.12f) -0.22f else vy,
                         radiusDp = radius,
                         color = color,
                         points = pts,
@@ -148,7 +159,7 @@ fun NeonStrikeGameScreen(
                 )
             }
 
-            // Update existing orbs & ripples
+            // Move & bounce orbs at high speed
             val orbIter = orbs.listIterator()
             while (orbIter.hasNext()) {
                 val orb = orbIter.next()
@@ -157,19 +168,42 @@ fun NeonStrikeGameScreen(
                     orbIter.remove()
                     combo = 0
                 } else {
-                    orbIter.set(orb.copy(lifeRemainingSec = nextLife))
+                    var nx = orb.xFraction + orb.vxFraction * dt
+                    var ny = orb.yFraction + orb.vyFraction * dt
+                    var nvx = orb.vxFraction
+                    var nvy = orb.vyFraction
+                    if (nx < 0.10f || nx > 0.90f) {
+                        nvx = -nvx
+                        nx = nx.coerceIn(0.10f, 0.90f)
+                    }
+                    if (ny < 0.12f || ny > 0.88f) {
+                        nvy = -nvy
+                        ny = ny.coerceIn(0.12f, 0.88f)
+                    }
+                    orbIter.set(
+                        orb.copy(
+                            xFraction = nx,
+                            yFraction = ny,
+                            vxFraction = nvx,
+                            vyFraction = nvy,
+                            lifeRemainingSec = nextLife
+                        )
+                    )
                 }
             }
 
             val rippleIter = ripples.listIterator()
             while (rippleIter.hasNext()) {
                 val r = rippleIter.next()
-                val nextProg = r.progress + dt * 2.6f
+                val nextProg = r.progress + dt * 4.2f
                 if (nextProg >= 1f) rippleIter.remove()
                 else rippleIter.set(r.copy(progress = nextProg))
             }
         }
     }
+
+    val liveCoinsPreview = maxOf(if (score > 0) 10 else 0, score / 5)
+    val currentMultiplier = (1 + combo / 2).coerceAtMost(6)
 
     Box(
         modifier = modifier
@@ -186,7 +220,7 @@ fun NeonStrikeGameScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -199,15 +233,15 @@ fun NeonStrikeGameScreen(
                     Icon(Icons.Filled.Close, contentDescription = "إغلاق اللعبة", tint = TextPrimary)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = GlassCardBg,
-                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, NeonCyan.copy(alpha = 0.55f))
                     ) {
                         Text(
-                            text = "⚡ النتيجة: $score",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            text = "⚡ $score",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.titleSmall,
                             color = NeonCyan,
                             fontWeight = FontWeight.Bold
@@ -216,13 +250,26 @@ fun NeonStrikeGameScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = GlassCardBg,
-                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, EmeraldLive.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "+$liveCoinsPreview 🪙",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EmeraldLive,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = GlassCardBg,
+                        border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.55f))
                     ) {
                         Text(
                             text = "⏱ ${timeRemaining.toInt()}ث",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (timeRemaining <= 7f) CrimsonAlert else RoyalGold,
+                            color = if (timeRemaining <= 6f) CrimsonAlert else RoyalGold,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -235,7 +282,7 @@ fun NeonStrikeGameScreen(
                         .background(GlassCardBg, CircleShape)
                 ) {
                     Icon(
-                        imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = if (isMuted) "إلغاء كتم الموسيقى" else "كتم الموسيقى",
                         tint = if (isMuted) CrimsonAlert else EmeraldLive
                     )
@@ -244,7 +291,7 @@ fun NeonStrikeGameScreen(
 
             if (combo > 1 && !isGameOver) {
                 Text(
-                    text = "كومبو متتالي x$combo 🔥",
+                    text = "كومبو متسارع x$currentMultiplier ($combo ضربة) 🔥",
                     style = MaterialTheme.typography.titleMedium,
                     color = NeonMagenta,
                     fontWeight = FontWeight.Bold,
@@ -252,7 +299,7 @@ fun NeonStrikeGameScreen(
                 )
             }
 
-            // Low-Latency Game Canvas (Initial pass Press detection = Zero Tap Slop)
+            // Ultra Low-Latency Multi-Touch Input (Zero Slop, Two-Hand Friendly)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -262,28 +309,31 @@ fun NeonStrikeGameScreen(
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                                if (event.type == PointerEventType.Press) {
-                                    val pos = event.changes.firstOrNull()?.position ?: continue
-                                    val densityPx = density
-                                    var hitAny = false
-                                    for (idx in orbs.indices.reversed()) {
-                                        val orb = orbs[idx]
-                                        val cx = orb.xFraction * canvasWidth
-                                        val cy = orb.yFraction * canvasHeight
-                                        val hitRadius = (orb.radiusDp + 16f) * densityPx
-                                        if (hypot(pos.x - cx, pos.y - cy) <= hitRadius) {
-                                            hitAny = true
-                                            orbs.removeAt(idx)
-                                            combo += 1
-                                            val multiplier = (1 + combo / 4).coerceAtMost(4)
-                                            score += orb.points * multiplier
-                                            ripples.add(HitRipple(cx, cy, orb.color, 0f))
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            break
+                                val densityPx = density
+                                event.changes.forEach { change ->
+                                    if (change.changedToDownIgnoreConsumed()) {
+                                        val pos = change.position
+                                        var hitAny = false
+                                        for (idx in orbs.indices.reversed()) {
+                                            val orb = orbs[idx]
+                                            val cx = orb.xFraction * canvasWidth
+                                            val cy = orb.yFraction * canvasHeight
+                                            val hitRadius = (orb.radiusDp + 20f) * densityPx
+                                            if (hypot(pos.x - cx, pos.y - cy) <= hitRadius) {
+                                                hitAny = true
+                                                orbs.removeAt(idx)
+                                                combo += 1
+                                                val mult = (1 + combo / 2).coerceAtMost(6)
+                                                score += orb.points * mult
+                                                ripples.add(HitRipple(cx, cy, orb.color, 0f))
+                                                audioEngine.triggerHitChime()
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                break
+                                            }
                                         }
-                                    }
-                                    if (!hitAny) {
-                                        combo = 0
+                                        if (!hitAny) {
+                                            combo = 0
+                                        }
                                     }
                                 }
                             }
@@ -295,11 +345,11 @@ fun NeonStrikeGameScreen(
                     canvasHeight = size.height
 
                     // Subtle neon grid lines
-                    val step = 64.dp.toPx()
+                    val step = 56.dp.toPx()
                     var gx = step
                     while (gx < size.width) {
                         drawLine(
-                            color = RoyalViolet.copy(alpha = 0.08f),
+                            color = RoyalViolet.copy(alpha = 0.09f),
                             start = Offset(gx, 0f),
                             end = Offset(gx, size.height),
                             strokeWidth = 1.dp.toPx()
@@ -309,7 +359,7 @@ fun NeonStrikeGameScreen(
                     var gy = step
                     while (gy < size.height) {
                         drawLine(
-                            color = NeonCyan.copy(alpha = 0.06f),
+                            color = NeonCyan.copy(alpha = 0.07f),
                             start = Offset(0f, gy),
                             end = Offset(size.width, gy),
                             strokeWidth = 1.dp.toPx()
@@ -317,31 +367,31 @@ fun NeonStrikeGameScreen(
                         gy += step
                     }
 
-                    // Hit shockwave ripples
+                    // High-speed shockwave ripples
                     ripples.forEach { ripple ->
-                        val rRadius = (24.dp.toPx() + ripple.progress * 70.dp.toPx())
+                        val rRadius = (22.dp.toPx() + ripple.progress * 78.dp.toPx())
                         drawCircle(
                             color = ripple.color.copy(alpha = (1f - ripple.progress).coerceIn(0f, 1f)),
                             radius = rRadius,
                             center = Offset(ripple.x, ripple.y),
-                            style = Stroke(width = 3.dp.toPx())
+                            style = Stroke(width = 3.5.dp.toPx())
                         )
                     }
 
-                    // Neon target orbs
+                    // Moving neon target orbs
                     orbs.forEach { orb ->
                         val cx = orb.xFraction * size.width
                         val cy = orb.yFraction * size.height
-                        val lifeRatio = (orb.lifeRemainingSec / orb.maxLifeSec).coerceIn(0.2f, 1f)
-                        val rad = orb.radiusDp.dp.toPx() * (0.75f + 0.25f * lifeRatio)
+                        val lifeRatio = (orb.lifeRemainingSec / orb.maxLifeSec).coerceIn(0.25f, 1f)
+                        val rad = orb.radiusDp.dp.toPx() * (0.78f + 0.22f * lifeRatio)
 
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(orb.color.copy(alpha = 0.45f), Color.Transparent),
+                                colors = listOf(orb.color.copy(alpha = 0.50f), Color.Transparent),
                                 center = Offset(cx, cy),
-                                radius = rad * 1.6f
+                                radius = rad * 1.65f
                             ),
-                            radius = rad * 1.6f,
+                            radius = rad * 1.65f,
                             center = Offset(cx, cy)
                         )
                         drawCircle(
@@ -351,14 +401,15 @@ fun NeonStrikeGameScreen(
                             style = Stroke(width = 3.dp.toPx())
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.85f),
-                            radius = rad * 0.35f,
+                            color = Color.White.copy(alpha = 0.88f),
+                            radius = rad * 0.36f,
                             center = Offset(cx, cy)
                         )
                     }
                 }
 
                 if (isGameOver) {
+                    val finalCoins = maxOf(10, score / 5)
                     GlassCard(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -373,7 +424,7 @@ fun NeonStrikeGameScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("⚡ انتهى التحدي!", style = MaterialTheme.typography.headlineMedium, color = RoyalGold)
+                            Text("⚡ انتهت الجولة السريعة!", style = MaterialTheme.typography.headlineMedium, color = RoyalGold)
                             Text("النتيجة النهائية: $score", style = MaterialTheme.typography.titleLarge, color = NeonCyan)
                             Text(
                                 "أعلى رقم قياسي: ${maxOf(highScore, score)}",
@@ -381,7 +432,7 @@ fun NeonStrikeGameScreen(
                                 color = TextSecondary
                             )
                             Text(
-                                "تمت إضافة +${maxOf(5, score / 8)} عملة إلى محفظتك 🪙",
+                                "تمت إضافة +$finalCoins عملة إلى محفظتك 🪙",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = EmeraldLive
                             )
@@ -396,7 +447,7 @@ fun NeonStrikeGameScreen(
                                 ) {
                                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("العب مجدداً", fontWeight = FontWeight.Bold)
+                                    Text("جولة جديدة", fontWeight = FontWeight.Bold)
                                 }
                                 OutlinedButton(
                                     onClick = onExit,

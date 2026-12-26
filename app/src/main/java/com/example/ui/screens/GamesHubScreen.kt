@@ -110,20 +110,20 @@ fun GamesHubScreen(
                                 border = BorderStroke(1.dp, NeonCyan)
                             ) {
                                 Text(
-                                    text = "⚡ استجابة فائقة + موسيقى نيون",
+                                    text = "⚡ وتيرة فائقة + أهداف متحركة + x6 كومبو",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NeonCyan
                                 )
                             }
                             Text(
-                                text = "ضربة النيون (Neon Strike)",
+                                text = "ضربة النيون السريعة (Neon Strike)",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "أعلى رقم قياسي لك: ${uiState.currentUser.neonHighScore} نقطة",
+                                text = "أعلى رقم قياسي: ${uiState.currentUser.neonHighScore} نقطة • جولات 18ث",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = RoyalGold
                             )

@@ -288,4 +288,119 @@ object ZeinaSeedData {
             )
         )
     )
+
+    val initialManagedUsers = listOf(
+        ManagedUserAccount(
+            id = "me_7710",
+            name = "الأمير زين",
+            email = AdminSecurityConfig.AUTHORIZED_ADMIN_EMAIL,
+            coins = 480,
+            diamonds = 1250,
+            vipLevel = 5,
+            status = AccountStatus.ACTIVE,
+            isBroadcaster = true
+        ),
+        ManagedUserAccount(
+            id = "u_201",
+            name = "سارة المنصور",
+            email = "sara.mansour@zeina.app",
+            coins = 1420,
+            diamonds = 3800,
+            vipLevel = 6,
+            status = AccountStatus.ACTIVE,
+            isBroadcaster = true
+        ),
+        ManagedUserAccount(
+            id = "u_202",
+            name = "فيصل الزهراني",
+            email = "faisal.z@zeina.app",
+            coins = 890,
+            diamonds = 940,
+            vipLevel = 5,
+            status = AccountStatus.ACTIVE,
+            isBroadcaster = false
+        ),
+        ManagedUserAccount(
+            id = "u_203",
+            name = "نواف العتيبي",
+            email = "nawaf.o@zeina.app",
+            coins = 210,
+            diamonds = 150,
+            vipLevel = 3,
+            status = AccountStatus.FROZEN,
+            isBroadcaster = false
+        ),
+        ManagedUserAccount(
+            id = "u_204",
+            name = "ريم الشمري",
+            email = "reem.sh@zeina.app",
+            coins = 3100,
+            diamonds = 6200,
+            vipLevel = 8,
+            status = AccountStatus.ACTIVE,
+            isBroadcaster = true
+        )
+    )
+
+    val initialReports = listOf(
+        ModerationReport(
+            id = "rep_1",
+            reporterName = "ليان القحطاني",
+            targetTitle = "مستخدم #u_203 (نواف العتيبي)",
+            reason = "مخالفة آداب الدردشة الصوتية",
+            timestampLabel = "منذ 15 دقيقة",
+            isResolved = false
+        ),
+        ModerationReport(
+            id = "rep_2",
+            reporterName = "سعود الرشيد",
+            targetTitle = "غرفة #100805 (كافيه الأصدقاء)",
+            reason = "بلاغ تجريبي للتحقق من مراقبة الغرف",
+            timestampLabel = "منذ ساعة",
+            isResolved = true,
+            resolutionNote = "تم الفحص — الغرفة ملتزمة"
+        )
+    )
+
+    val initialPendingAgencyRequests = listOf(
+        PendingAgencyRequest(
+            id = "ag_req_1",
+            applicantName = "طارق الدوسري",
+            applicantId = "u_208",
+            agencyName = "وكالة قمة المبدعين",
+            agencyCode = "ZN-404",
+            submittedAt = "اليوم 11:10 ص"
+        ),
+        PendingAgencyRequest(
+            id = "ag_req_2",
+            applicantName = "جود الحربي",
+            applicantId = "u_212",
+            agencyName = "وكالة أضواء الليل",
+            agencyCode = "ZN-505",
+            submittedAt = "أمس 08:40 م"
+        )
+    )
+
+    val initialAuditLogs = listOf(
+        AuditTransaction(
+            id = "tx_1001",
+            type = TransactionType.RECHARGE,
+            actorEmail = "sara.mansour@zeina.app",
+            targetUserId = "u_201",
+            targetName = "سارة المنصور",
+            amountCoins = 1420,
+            note = "شحن حزمة الأمراء ($9.99)",
+            timestampLabel = "اليوم 09:30 ص"
+        ),
+        AuditTransaction(
+            id = "tx_1002",
+            type = TransactionType.WITHDRAWAL,
+            actorEmail = "reem.sh@zeina.app",
+            targetUserId = "u_204",
+            targetName = "ريم الشمري",
+            amountCoins = 1500,
+            note = "سحب أرباح المذيع الشهرية (50%)",
+            timestampLabel = "أمس 06:15 م"
+        )
+    )
 }

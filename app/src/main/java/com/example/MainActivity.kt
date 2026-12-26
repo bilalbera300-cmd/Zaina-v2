@@ -27,7 +27,8 @@ private enum class SecondaryRoute {
     NONE,
     RECHARGE_STORE,
     EFFECTS_STORE,
-    AGENCY_DASHBOARD
+    AGENCY_DASHBOARD,
+    ADMIN_PANEL
 }
 
 class MainActivity : ComponentActivity() {
@@ -57,13 +58,20 @@ fun ZeinaAppRoot(
         viewModel.clearSnackbar()
     }
 
+    // Automatically close Admin Panel if email changes to an unauthorized email
+    LaunchedEffect(uiState.isAuthorizedAdmin, secondaryRoute) {
+        if (secondaryRoute == SecondaryRoute.ADMIN_PANEL && !uiState.isAuthorizedAdmin) {
+            secondaryRoute = SecondaryRoute.NONE
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ZeinaBackgroundBrush)
     ) {
         when {
-            // Priority 1: Full-Screen Neon Strike Game
+            // Priority 1: Full-Screen High-Speed Neon Strike Game
             uiState.isNeonStrikeFullScreen -> {
                 NeonStrikeGameScreen(
                     highScore = uiState.currentUser.neonHighScore,
@@ -97,7 +105,7 @@ fun ZeinaAppRoot(
                         viewModel.showSnackbar("تم نسخ رابط الدعوة لغرفة ${activeRoom.title} (ID: ${activeRoom.displayId}) 🔗")
                     },
                     onReportRoom = {
-                        viewModel.showSnackbar("تم إرسال البلاغ لفريق الأمان والمراجعة ✅")
+                        viewModel.submitRoomReport(activeRoom)
                     }
                 )
             }
@@ -169,6 +177,21 @@ fun ZeinaAppRoot(
                                     onBack = { secondaryRoute = SecondaryRoute.NONE }
                                 )
                             }
+                            SecondaryRoute.ADMIN_PANEL -> {
+                                AdminPanelScreen(
+                                    uiState = uiState,
+                                    onGenerateOrDeductCoins = { target, qty, deduct, note ->
+                                        viewModel.adminGenerateOrDeductCoins(target, qty, deduct, note)
+                                    },
+                                    onToggleUserStatus = { uid, st -> viewModel.adminToggleUserStatus(uid, st) },
+                                    onResolveReport = { rid, note -> viewModel.adminResolveReport(rid, note) },
+                                    onReviewAgency = { reqId, ok -> viewModel.adminReviewAgencyRequest(reqId, ok) },
+                                    onUpdateWelcomeBonus = { v -> viewModel.adminUpdateWelcomeBonus(v) },
+                                    onToggleMaintenance = { viewModel.adminToggleMaintenanceMode() },
+                                    onTriggerBackup = { viewModel.adminTriggerBackupSnapshot() },
+                                    onBack = { secondaryRoute = SecondaryRoute.NONE }
+                                )
+                            }
                             SecondaryRoute.NONE -> {
                                 Crossfade(targetState = currentTab, label = "main_tabs") { tab ->
                                     when (tab) {
@@ -197,7 +220,15 @@ fun ZeinaAppRoot(
                                             onOpenRecharge = { secondaryRoute = SecondaryRoute.RECHARGE_STORE },
                                             onOpenEffectsStore = { secondaryRoute = SecondaryRoute.EFFECTS_STORE },
                                             onOpenAgency = { secondaryRoute = SecondaryRoute.AGENCY_DASHBOARD },
-                                            onOpenNeonStrike = { viewModel.setNeonStrikeFullScreen(true) }
+                                            onOpenNeonStrike = { viewModel.setNeonStrikeFullScreen(true) },
+                                            onOpenAdminPanel = {
+                                                if (uiState.isAuthorizedAdmin) {
+                                                    secondaryRoute = SecondaryRoute.ADMIN_PANEL
+                                                } else {
+                                                    viewModel.showSnackbar("تم رفض الوصول: لوحة الإدارة محمية ببريد المدير فقط ⛔")
+                                                }
+                                            },
+                                            onSwitchEmail = { email -> viewModel.switchDemoAccountEmail(email) }
                                         )
                                     }
                                 }
